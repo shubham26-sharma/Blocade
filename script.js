@@ -1,13 +1,38 @@
 const $=i=>document.getElementById(i);
 const DIR=[[0,-1],[0,1],[-1,0],[1,0]];
 const SEAT={
- blue:{name:'Blue',col:'#4db8ff',at:[4,8],goal:(x,y)=>y===0},
- green:{name:'Green',col:'#5fd07a',at:[0,4],goal:x=>x===8},
- red:{name:'Red',col:'#ff5d5d',at:[4,0],goal:(x,y)=>y===8},
- yellow:{name:'Yellow',col:'#ffd23f',at:[8,4],goal:x=>x===0}};
+ blue:{name:'Blue',key:'blue',col:'#4da8ff',deep:'#1c68c9',hi:'#a9d6ff',at:[4,8],goal:(x,y)=>y===0,edge:'top'},
+ green:{name:'Green',key:'green',col:'#48d18a',deep:'#1a8f54',hi:'#a8f2c9',at:[0,4],goal:x=>x===8,edge:'right'},
+ red:{name:'Red',key:'red',col:'#ff6464',deep:'#c42834',hi:'#ffb3b3',at:[4,0],goal:(x,y)=>y===8,edge:'bottom'},
+ yellow:{name:'Yellow',key:'yellow',col:'#ffca3a',deep:'#c28500',hi:'#ffe79e',at:[8,4],goal:x=>x===0,edge:'left'}};
 const ORDER={2:['blue','red'],4:['blue','green','red','yellow']};
 let S,kinds,mode='move',preview=null,timer=null;
 let peer=null,role=null,conns=[],mySeat=0,room='';
+
+// Theme toggle (persisted safely in localStorage)
+(function initTheme(){
+  const btn=$('themeToggle');
+  if(!btn)return;
+  try{
+    const saved=localStorage.getItem('blocade-theme');
+    if(saved==='light'||saved==='dark')document.documentElement.dataset.theme=saved;
+  }catch(e){}
+  const syncMeta=()=>{
+    const isLight=document.documentElement.dataset.theme==='light'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme: light)').matches);
+    const meta=document.querySelector('meta[name="theme-color"]');
+    if(meta)meta.content=isLight?'#f4efe6':'#13100d';
+    btn.setAttribute('aria-label',isLight?'Switch to dark theme':'Switch to light theme');
+    btn.title=isLight?'Switch to dark theme':'Switch to light theme';
+  };
+  btn.onclick=()=>{
+    const currentlyLight=document.documentElement.dataset.theme==='light'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme: light)').matches);
+    const next=currentlyLight?'dark':'light';
+    document.documentElement.dataset.theme=next;
+    try{localStorage.setItem('blocade-theme',next)}catch(e){}
+    syncMeta();
+  };
+  syncMeta();
+})();
 
 const seat=i=>SEAT[ORDER[S.n][i]];
 function fresh(n){return {n,p:ORDER[n].map(k=>[...SEAT[k].at]),left:Array(n).fill(n===2?10:5),walls:[],turn:0,win:null}}
@@ -99,23 +124,153 @@ function submit(a){
   if(role==='guest'){conns[0].send({t:'act',a});preview=null;mode='move';draw();return}
   if(apply(a))after();
 }
-const rect=(x,y,w,h,f,extra='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${f}" ${extra}/>`;
-const wallSvg=(w,f,extra)=>w.o==='H'?rect(w.c*50,w.r*50+40,90,10,f,extra):rect(w.c*50+40,w.r*50,10,90,f,extra);
-function draw(){
-  let h='';
-  for(let y=0;y<9;y++)for(let x=0;x<9;x++)h+=rect(x*50,y*50,40,40,'#dcc29c');
-  if(myTurn()&&mode==='move')for(const [x,y] of moves(S.turn))h+=`<circle cx="${x*50+20}" cy="${y*50+20}" r="8" fill="${seat(S.turn).col}" stroke="#333"/>`;
-  for(const w of S.walls)h+=wallSvg(w,'#2b1a0e',`stroke="${seat(w.by).col}" stroke-width="2"`);
-  if(preview)h+=wallSvg(preview,legal(preview)?seat(S.turn).col:'#888','opacity=".75"');
-  S.p.forEach(([x,y],i)=>h+=`<circle cx="${x*50+20}" cy="${y*50+20}" r="15" fill="${seat(i).col}" stroke="#222" stroke-width="3"/>`);
-  $('b').innerHTML=h;
-  const t=seat(S.turn),head=S.win!==null?`${seat(S.win).name} wins!`:`<span style="color:${t.col}">${t.name}'s turn${kinds[S.turn]==='bot'?' (computer)':''}</span>`;
-  const you=role&&role!=='lobby'?`You are ${seat(mySeat).name}. `:'';
-  const hint=mode==='move'?`${you}Goal: cross to the opposite side`:!S.left[S.turn]?'No walls left, choose Move':!preview?'Tap the board to preview a wall':legal(preview)?'Press Place wall':'Not allowed there';
-  $('msg').innerHTML=`${head}<br><small>${S.p.map((_,i)=>`<span style="color:${seat(i).col}">${seat(i).name}: ${S.left[i]}</span>`).join(' · ')} walls</small><br><small>${hint}</small>`;
-  $('ok').style.visibility=myTurn()&&preview&&S.left[S.turn]&&legal(preview)?'visible':'hidden';
-  for(const [id,m] of [['mMove','move'],['mH','H'],['mV','V']])$(id).className=mode===m?'on':'';
+
+const rect=(x,y,w,h,f,rx=3,extra='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${f}" ${extra}/>`;
+const wallCoords=w=>w.o==='H'?[w.c*50,w.r*50+40,90,10]:[w.c*50+40,w.r*50,10,90];
+const wallSvg=(w,f,extra='')=>{const [x,y,wd,ht]=wallCoords(w);return rect(x,y,wd,ht,f,3.5,extra)};
+
+function buildDefs(){
+  let d=`<defs>
+    <linearGradient id="tileA" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" style="stop-color:var(--board-tile-a)"/>
+      <stop offset="100%" style="stop-color:var(--board-tile-b)"/>
+    </linearGradient>
+    <linearGradient id="tileB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" style="stop-color:var(--board-tile-b)"/>
+      <stop offset="100%" style="stop-color:var(--board-tile-a)"/>
+    </linearGradient>
+    <linearGradient id="wallBodyH" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" style="stop-color:var(--board-wall-hi)"/>
+      <stop offset="100%" style="stop-color:var(--board-wall)"/>
+    </linearGradient>
+    <linearGradient id="wallBodyV" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" style="stop-color:var(--board-wall-hi)"/>
+      <stop offset="100%" style="stop-color:var(--board-wall)"/>
+    </linearGradient>
+    <pattern id="badHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="8" fill="#d94a4a" fill-opacity=".35"/>
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#fff" stroke-width="2" stroke-opacity=".75"/>
+    </pattern>
+    <filter id="pawnShadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="2.5" stdDeviation="2.2" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+    <filter id="wallShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="1.8" stdDeviation="1.4" flood-color="#000" flood-opacity="0.5"/>
+    </filter>`;
+  for(const k of Object.keys(SEAT)){
+    const s=SEAT[k];
+    d+=`<radialGradient id="pawn-${k}" cx="35%" cy="30%" r="68%">
+      <stop offset="0%" stop-color="${s.hi}"/>
+      <stop offset="48%" stop-color="${s.col}"/>
+      <stop offset="100%" stop-color="${s.deep}"/>
+    </radialGradient>`;
+  }
+  return d+'</defs>';
 }
+
+function goalBar(s){
+  const c=s.col,op=0.88;
+  if(s.edge==='top')return rect(0,-9,440,5,c,2.5,`opacity="${op}"`);
+  if(s.edge==='bottom')return rect(0,444,440,5,c,2.5,`opacity="${op}"`);
+  if(s.edge==='right')return rect(444,0,5,440,c,2.5,`opacity="${op}"`);
+  return rect(-9,0,5,440,c,2.5,`opacity="${op}"`);
+}
+
+function draw(){
+  let h=buildDefs();
+  // Inner subtle recess behind tiles
+  h+=rect(-2,-2,444,444,'var(--board-groove)',7);
+  // Subtle goal-edge strips matching each active seat
+  for(let i=0;i<S.n;i++)h+=goalBar(seat(i));
+  // 9x9 maple tiles with subtle checker modulation and top edge highlight
+  for(let y=0;y<9;y++)for(let x=0;x<9;x++){
+    const fill=(x+y)%2?'url(#tileB)':'url(#tileA)';
+    h+=rect(x*50,y*50,40,40,fill,4.5,`stroke="var(--board-tile-edge)" stroke-width="0.6"`);
+  }
+  // Valid move target indicators
+  if(myTurn()&&mode==='move'){
+    const tc=seat(S.turn).col;
+    for(const [x,y] of moves(S.turn)){
+      const cx=x*50+20,cy=y*50+20;
+      h+=`<g class="move-target"><circle cx="${cx}" cy="${cy}" r="14" fill="${tc}" fill-opacity=".22" stroke="${tc}" stroke-width="2" stroke-dasharray="4 3"/><circle cx="${cx}" cy="${cy}" r="5" fill="${tc}"/></g>`;
+    }
+  }
+  // Placed walls: dark beveled wood bar + colored inlay strip
+  for(const w of S.walls){
+    const s=seat(w.by),[x,y,wd,ht]=wallCoords(w);
+    const body=w.o==='H'?'url(#wallBodyH)':'url(#wallBodyV)';
+    const inlay=w.o==='H'?rect(x+8,y+3.5,wd-16,3,s.col,1.5):rect(x+3.5,y+8,3,ht-16,s.col,1.5);
+    h+=`<g filter="url(#wallShadow)">${rect(x,y,wd,ht,body,3.5,`stroke="${s.col}" stroke-width="1" stroke-opacity=".55"`)}${inlay}</g>`;
+  }
+  // Wall preview ghost (hatch + dashed red border when illegal for non-color cue)
+  if(preview){
+    const ok=legal(preview);
+    if(ok){
+      const sc=seat(S.turn);
+      h+=wallSvg(preview,sc.col,`opacity=".82" stroke="#fff" stroke-width="1.5" stroke-dasharray="6 3"`);
+    }else{
+      const [x,y,wd,ht]=wallCoords(preview);
+      h+=`${rect(x,y,wd,ht,'url(#badHatch)',3.5,`stroke="#d94a4a" stroke-width="2" stroke-dasharray="5 3"`)}`;
+    }
+  }
+  // Pawns: active halo + lacquered 3D token
+  S.p.forEach(([x,y],i)=>{
+    const s=seat(i),cx=x*50+20,cy=y*50+20;
+    const isTurn=S.win===null&&i===S.turn;
+    const isWin=S.win===i;
+    if(isTurn||isWin){
+      h+=`<circle cx="${cx}" cy="${cy}" r="19" fill="none" stroke="${s.col}" stroke-width="${isWin?3:2.2}" class="active-halo"/>`;
+    }
+    h+=`<g filter="url(#pawnShadow)">
+      <circle cx="${cx}" cy="${cy}" r="14.5" fill="url(#pawn-${s.key})" stroke="#1d140e" stroke-width="2"/>
+      <circle cx="${cx}" cy="${cy}" r="11.2" fill="none" stroke="${s.hi}" stroke-opacity=".45" stroke-width="1"/>
+      <ellipse cx="${cx-3.8}" cy="${cy-4.8}" rx="4.2" ry="2.4" fill="#fff" fill-opacity=".45" transform="rotate(-28 ${cx-3.8} ${cy-4.8})"/>
+    </g>`;
+  });
+  const board=$('b');
+  board.innerHTML=h;
+  board.dataset.mode=mode;
+
+  // Status HUD
+  const t=seat(S.turn);
+  const won=S.win!==null;
+  const headSeat=won?seat(S.win):t;
+  const headText=won?`🏆 ${headSeat.name} wins!`:`${t.name}'s turn`;
+  const tag=won?'':(kinds[S.turn]==='bot'?'<span class="turn-tag">AI</span>':(role&&role!=='lobby'&&S.turn===mySeat?'<span class="turn-tag">You</span>':''));
+  const you=role&&role!=='lobby'?`You are ${seat(mySeat).name}. `:'';
+  const hint=won?'Press New game to play again.':mode==='move'?`${you}Reach the ${t.edge} ${t.name} edge`:!S.left[S.turn]?'No walls left — switch to Move':!preview?'Tap between tiles to preview a wall':legal(preview)?'Press Place wall to confirm':'Blocked or cuts off a path';
+
+  const chips=S.p.map((_,i)=>{
+    const ps=seat(i);
+    const active=(won?S.win===i:S.turn===i);
+    const badge=kinds[i]==='bot'?' AI':(role&&role!=='lobby'&&i===mySeat?' ★':'');
+    const wallLabel=`${S.left[i]} wall${S.left[i]===1?'':'s'} left`;
+    return `<span class="seat-chip${active?' is-active':''}" data-seat="${ps.key}">
+      <span class="chip-dot" aria-hidden="true"></span>
+      <span>${ps.name}${badge}</span>
+      <span class="chip-walls" aria-label="${wallLabel}" title="${wallLabel}"><span class="chip-walls-ico" aria-hidden="true"></span>${S.left[i]}</span>
+    </span>`;
+  }).join('');
+
+  $('msg').innerHTML=`
+    <div class="turn-line${won?' turn-win':''}" data-seat="${headSeat.key}" aria-live="polite">
+      ${won?'':`<span class="turn-dot" aria-hidden="true"></span>`}
+      <span>${headText}</span>
+      ${tag}
+    </div>
+    <div class="seats-strip" aria-label="Remaining walls">${chips}</div>
+    <div class="hint-line">${hint}</div>`;
+
+  const canPlace=!!(myTurn()&&preview&&S.left[S.turn]&&legal(preview));
+  $('ok').disabled=!canPlace;
+
+  for(const [id,m] of [['mMove','move'],['mH','H'],['mV','V']]){
+    const el=$(id),on=mode===m;
+    el.classList.toggle('on',on);
+    el.setAttribute('aria-pressed',String(on));
+  }
+}
+
 $('b').onclick=e=>{
   if(!myTurn())return;
   const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform($('b').getScreenCTM().inverse());
@@ -142,9 +297,20 @@ $('new').onclick=localGame;$('count').onchange=localGame;$('who').onchange=local
 const PREFIX='blocade-room-v1-';
 const makePeer=id=>new Peer(id,window.PEER_OPTIONS||{});
 const say=t=>$('net').textContent=t;
-function lobby(){say(`Room code: ${room}. Joined: ${1+conns.length} of ${S.n}. Empty places become computer players.`)}
+let audio=null;
+function beep(){
+  navigator.vibrate?.(200);
+  if(!audio)return;
+  const o=audio.createOscillator();o.frequency.value=880;o.connect(audio.destination);o.start();o.stop(audio.currentTime+.2);
+}
+function lobby(news=''){
+  const names=[0,...conns.map(c=>c.seat)].map(i=>seat(i).name+(i?'':' (you)')).join(', ');
+  say(`${news}Room code: ${room}. Joined ${1+conns.length} of ${S.n}: ${names}. Empty places become computer players.`);
+}
 function hostRoom(){
   leave();
+  // Sound must be switched on by a tap, so do it when the room is created.
+  try{audio=audio||new AudioContext();audio.resume()}catch(e){}
   if(!window.Peer)return say('Online play could not load. Check your internet.');
   S=fresh(+$('count').value);kinds=S.p.map(()=>'human');role='lobby';mySeat=0;draw();
   room=String(10000+Math.floor(Math.random()*90000));
@@ -156,7 +322,7 @@ function hostRoom(){
     c.on('open',()=>{
       if(peer!==me)return;
       if(started||conns.length>=S.n-1){c.send({t:'full'});return}
-      conns.push(c);c.seat=conns.length;c.send({t:'wait',room});lobby();
+      conns.push(c);c.seat=conns.length;c.send({t:'wait',room});lobby(`${seat(c.seat).name} joined! `);beep();
     });
     c.seen=Date.now();
     c.on('data',d=>{
@@ -167,7 +333,7 @@ function hostRoom(){
       if(peer!==me||!conns.includes(c))return;
       conns=conns.filter(x=>x!==c);
       if(started){kinds[c.seat]='bot';say(`${seat(c.seat).name} left. The computer plays for them.`);after()}
-      else{conns.forEach((x,i)=>x.seat=i+1);lobby()}
+      else{const gone=seat(c.seat).name;conns.forEach((x,i)=>x.seat=i+1);lobby(`${gone} left. `)}
     });
   });
   $('start').onclick=()=>{
