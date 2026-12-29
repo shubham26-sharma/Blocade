@@ -251,6 +251,12 @@
     font-weight: 600;
   }
 
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
   .icon-btn {
     inline-size: 40px;
     block-size: 40px;
@@ -273,6 +279,12 @@
 
   .icon-btn:active {
     transform: scale(0.95);
+  }
+
+  .icon-btn[aria-pressed="true"] {
+    background: color-mix(in oklab, var(--accent) 18%, var(--surface-1));
+    color: var(--accent);
+    border-color: color-mix(in oklab, var(--accent) 55%, var(--border-subtle));
   }
 
   .ico {

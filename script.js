@@ -6,8 +6,16 @@ const SEAT={
  red:{name:'Red',key:'red',col:'#ff6464',deep:'#c42834',hi:'#ffb3b3',at:[4,0],goal:(x,y)=>y===8,edge:'bottom'},
  yellow:{name:'Yellow',key:'yellow',col:'#ffca3a',deep:'#c28500',hi:'#ffe79e',at:[8,4],goal:x=>x===0,edge:'left'}};
 const ORDER={2:['blue','red'],4:['blue','green','red','yellow']};
-let S,kinds,mode='move',preview=null,timer=null;
+const ROT_BY_EDGE={top:0,right:270,bottom:180,left:90};
+const EDGES=['top','right','bottom','left'];
+let S,kinds,mode='move',preview=null,timer=null,manualFlip=false;
 let peer=null,role=null,conns=[],mySeat=0,room='';
+
+const viewRot=()=>{
+  const base=(role&&role!=='lobby'&&S)?ROT_BY_EDGE[seat(mySeat).edge]:0;
+  return (base+(manualFlip?180:0))%360;
+};
+const visualEdge=(edge,rot)=>EDGES[(EDGES.indexOf(edge)+rot/90)%4];
 
 // Theme toggle (persisted safely in localStorage)
 (function initTheme(){
@@ -213,7 +221,8 @@ function draw(){
       h+=`${rect(x,y,wd,ht,'url(#badHatch)',3.5,`stroke="#d94a4a" stroke-width="2" stroke-dasharray="5 3"`)}`;
     }
   }
-  // Pawns: active halo + lacquered 3D token
+  const rot=viewRot();
+  // Pawns: active halo + lacquered 3D token (counter-rotate lighting so sheen stays top-left)
   S.p.forEach(([x,y],i)=>{
     const s=seat(i),cx=x*50+20,cy=y*50+20;
     const isTurn=S.win===null&&i===S.turn;
@@ -221,15 +230,22 @@ function draw(){
     if(isTurn||isWin){
       h+=`<circle cx="${cx}" cy="${cy}" r="19" fill="none" stroke="${s.col}" stroke-width="${isWin?3:2.2}" class="active-halo"/>`;
     }
-    h+=`<g filter="url(#pawnShadow)">
+    h+=`<g transform="rotate(${-rot} ${cx} ${cy})" filter="url(#pawnShadow)">
       <circle cx="${cx}" cy="${cy}" r="14.5" fill="url(#pawn-${s.key})" stroke="#1d140e" stroke-width="2"/>
       <circle cx="${cx}" cy="${cy}" r="11.2" fill="none" stroke="${s.hi}" stroke-opacity=".45" stroke-width="1"/>
       <ellipse cx="${cx-3.8}" cy="${cy-4.8}" rx="4.2" ry="2.4" fill="#fff" fill-opacity=".45" transform="rotate(-28 ${cx-3.8} ${cy-4.8})"/>
     </g>`;
   });
-  const board=$('b');
-  board.innerHTML=h;
+  const board=$('b'),bv=$('boardView');
+  if(bv){
+    bv.setAttribute('transform',`rotate(${rot} 220 220)`);
+    bv.innerHTML=h;
+  }else{
+    board.innerHTML=h;
+  }
   board.dataset.mode=mode;
+  const flipBtn=$('flipBtn');
+  if(flipBtn)flipBtn.setAttribute('aria-pressed',String(manualFlip));
 
   // Status HUD
   const t=seat(S.turn);
@@ -238,7 +254,8 @@ function draw(){
   const headText=won?`🏆 ${headSeat.name} wins!`:`${t.name}'s turn`;
   const tag=won?'':(kinds[S.turn]==='bot'?'<span class="turn-tag">AI</span>':(role&&role!=='lobby'&&S.turn===mySeat?'<span class="turn-tag">You</span>':''));
   const you=role&&role!=='lobby'?`You are ${seat(mySeat).name}. `:'';
-  const hint=won?'Press New game to play again.':mode==='move'?`${you}Reach the ${t.edge} ${t.name} edge`:!S.left[S.turn]?'No walls left — switch to Move':!preview?'Tap between tiles to preview a wall':legal(preview)?'Press Place wall to confirm':'Blocked or cuts off a path';
+  const goalSide=visualEdge(t.edge,rot);
+  const hint=won?'Press New game to play again.':mode==='move'?`${you}Reach the ${goalSide} ${t.name} edge`:!S.left[S.turn]?'No walls left — switch to Move':!preview?'Tap between tiles to preview a wall':legal(preview)?'Press Place wall to confirm':'Blocked or cuts off a path';
 
   const chips=S.p.map((_,i)=>{
     const ps=seat(i);
@@ -273,17 +290,20 @@ function draw(){
 
 $('b').onclick=e=>{
   if(!myTurn())return;
-  const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform($('b').getScreenCTM().inverse());
+  const target=$('boardView')||$('b');
+  const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(target.getScreenCTM().inverse());
   if(mode==='move'){submit({m:[Math.floor((pt.x+5)/50),Math.floor((pt.y+5)/50)]});return}
   const f=v=>Math.max(0,Math.min(7,Math.round((v-45)/50)));
-  preview={o:mode,c:f(pt.x),r:f(pt.y)};draw();
+  const o=viewRot()%180?(mode==='H'?'V':'H'):mode;
+  preview={o,c:f(pt.x),r:f(pt.y)};draw();
 };
+if($('flipBtn'))$('flipBtn').onclick=()=>{manualFlip=!manualFlip;draw()};
 const setMode=m=>{mode=m;preview=null;draw()};
 $('mMove').onclick=()=>setMode('move');$('mH').onclick=()=>setMode('H');$('mV').onclick=()=>setMode('V');
 $('ok').onclick=()=>{if(preview)submit({w:preview})};
 
 function leave(){
-  clearTimeout(timer);const old=peer;peer=null;role=null;conns=[];
+  clearTimeout(timer);const old=peer;peer=null;role=null;conns=[];manualFlip=false;
   if(old)old.destroy();
   $('start').hidden=true;$('net').textContent='';
 }
