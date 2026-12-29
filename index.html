@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blocade</title>
+<meta name="claude:search" content="A Blocade wall board game, like Quoridor, for 2 or 4 players on a 9 by 9 grid. Move pawns or place walls to cross the board first, against the computer, on one device, or in online rooms with a code. Tap controls on a wooden-style board.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="row" id="setup">
+<select id="count" aria-label="Players"><option value="2">2 players</option><option value="4">4 players</option></select>
+<select id="who" aria-label="Opponents"><option value="bot">Vs computer</option><option value="local">Same device</option></select>
+<button id="new">New game</button>
+</div>
+<div class="row" id="online">
+<button id="host">Create room</button><input id="code" inputmode="numeric" maxlength="5" placeholder="Code" aria-label="Room code"><button id="join">Join</button>
+<button id="start" hidden>Start game</button>
+</div>
+<div id="net" aria-live="polite"></div>
+<div id="msg" aria-live="polite"></div>
+<svg id="b" viewBox="0 0 440 440" role="application" aria-label="Blocade board"></svg>
+<div class="row"><button id="ok" style="min-width:240px;font-weight:700;background:#2f7d46">Place wall</button></div>
+<div class="row"><button id="mMove">Move</button><button id="mH">Wall ―</button><button id="mV">Wall |</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="script.js"></script>
+</body>
+</html>
